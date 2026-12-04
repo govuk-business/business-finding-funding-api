@@ -12,17 +12,18 @@ It publishes the schemes from TPX's One Platform schema workbook, which is pilot
 
 | Path | Purpose |
 | ---- | ------- |
-| `/v1/schemes` | Lists the schemes. Filter with `type`, `sector` and `purpose`, repeating a filter to match any of its values, for example `?type=loan&type=grant` |
-| `/v1/schemes/{id}` | One scheme |
+| `/v1/schemes` | Lists the schemes. Filter with `type`, `sector` and `purpose`, repeating a filter to match any of its values, for example `?type=loan&type=grant`. Needs a token |
+| `/v1/schemes/{id}` | One scheme. Needs a token |
 | `/openapi.json` | The OpenAPI 3.1 specification |
 | `/docs` | Documentation, using Swagger UI |
 | `/` | Redirects to `/docs` |
 | `/health` | Health check that returns `{"status":"ok"}`, or `{"status":"error"}` with status 503 if the database cannot be reached |
 | `/robots.txt` | Stops search engines crawling the API |
 
-- The data is public, so the API needs no password or API key, and any website can read it. There is no way to change data through the API: changes are made in the One Platform schema workbook, copied into this repository by pull request, and imported when the API is deployed.
+- Reading the schemes needs a token. See [Tokens](#tokens). The health check, the specification and the documentation do not.
+- There is no way to change data through the API: changes are made in the One Platform schema workbook, copied into this repository by pull request, and imported when the API is deployed.
 - Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem format. Filters that are not recognised are errors, not ignored.
-- Responses can be cached for 5 minutes.
+- The client that asked for a scheme response can cache it for 5 minutes. Shared caches, such as a CDN, cannot keep it. Websites cannot read the API from a browser.
 - In production, plain HTTP requests are redirected to HTTPS.
 - Every response sends an `X-Robots-Tag: noindex, nofollow` header, so the API is not listed in search results, and a `Content-Security-Policy` header that allows nothing to load except on the documentation page.
 
@@ -35,6 +36,7 @@ It publishes the schemes from TPX's One Platform schema workbook, which is pilot
 | `src/server.ts` | Starts the application on a port. The only file tied to running as a long-lived server |
 | `src/openapi.ts` | The OpenAPI specification, including the published scheme format |
 | `src/schemes.ts` | The format of the schemes the API publishes, and of the example data file, with the checks run on it |
+| `src/token.ts` | Checks the token a client sends to read the schemes |
 | `src/db.ts` | Connects to the database |
 | `src/store.ts` | Reads the schemes from the database, in the format the API publishes |
 | `src/migrate.ts` | Brings the database up to date by running the files in `migrations/` |
@@ -131,6 +133,39 @@ The API publishes everything the database holds about each scheme except who che
 
 To change the tables or a fixed list, add a new numbered SQL file to `migrations/`, for example `004-add-business-advice.sql`. Never change a file that has been merged. Each file runs once, in a transaction, when the API is deployed. Heroku does not undo a migration when it rolls back a release, so a migration must still work with the code that was live before it: add tables and columns rather than renaming or removing them.
 
+## Tokens
+
+Reading the schemes needs a token: a long random value that the API and each client both hold. This is a temporary measure while the API runs on Heroku. See Jira [FF-206](https://gov-uk.atlassian.net/browse/FF-206). The data itself is public, but the API is a proof of concept and we do not yet want other services to build on it.
+
+A client sends its token in the `Authorization` header:
+
+```sh
+curl -H "Authorization: Bearer $FUNDING_API_TOKEN" https://govuk-business-funding-api-701ff32e2a83.herokuapp.com/v1/schemes
+```
+
+Without a valid token the API answers with status 401, in the problem format. To try the API from the documentation page, select **Authorize** and enter a token.
+
+The valid tokens are in the `API_TOKENS` setting, separated by commas. More than one can be valid at once, so a token can be replaced without a break in service.
+
+- On Heroku the API does not start unless at least one token is set, and each is at least 32 characters. A deploy without one fails its checks and is rolled back.
+- Locally, with no token set, the schemes are open, so the API is easy to run.
+- Tokens are held only as Heroku config vars, on this app and on each client. They must never be in a repository, a pull request or a ticket.
+- The API never writes a token to its logs.
+
+To create a token:
+
+```sh
+openssl rand -hex 32
+```
+
+To replace a token:
+
+1. Create a new token, and add it to `API_TOKENS` on the API, after the current one and a comma.
+2. Change the client's setting to the new token. For Find funding this is `FUNDING_API_TOKEN`.
+3. Remove the old token from `API_TOKENS`.
+
+Changing a Heroku config var restarts the app, which takes a few seconds. Find funding keeps a copy of the schemes, so its users are not affected.
+
 ## Swagger UI
 
 The documentation page loads Swagger UI from jsDelivr, pinned to one version and checked against integrity hashes. It is not installed from npm, because the `swagger-ui-dist` package depends on `@scarf/scarf`, which runs an install script that sends usage data to a third party. Swagger UI's online validator is turned off for the same reason.
@@ -146,8 +181,9 @@ curl -s https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.33.0/swagger-ui-bundle.js
 | Environment variable | Purpose |
 | -------------------- | ------- |
 | `PORT` | The port to listen on. Heroku sets it. Locally it is 3001, so the API can run alongside Find funding on port 3000 |
-| `NODE_ENV` | `production` turns on the HTTPS redirect and an encrypted database connection. Heroku sets it to `production` unless it is set under **Settings > Config Vars** |
+| `NODE_ENV` | `production` turns on the HTTPS redirect and an encrypted database connection, and means a token must be set. Heroku sets it to `production` unless it is set under **Settings > Config Vars** |
 | `DATABASE_URL` | The database. Heroku Postgres sets it. Locally it is the database in `compose.yaml` |
+| `API_TOKENS` | The tokens that allow a client to read the schemes, separated by commas. It must be set on Heroku. Locally, leave it out to keep the schemes open. See [Tokens](#tokens) |
 | `TEST_DATABASE_URL` | The database the tests use. It is `funding_test` in the database in `compose.yaml` unless this is set. The tests refuse to use a database that is not on the same computer, so they cannot change a real one |
 
 ## Run it locally
@@ -174,6 +210,8 @@ To have Find funding read its schemes from the API, run this in the Find funding
 ```sh
 FUNDING_API_URL=http://localhost:3001 npm run dev
 ```
+
+To try the token locally, start the API with `API_TOKENS` set to a made-up value, and Find funding with `FUNDING_API_TOKEN` set to the same value.
 
 To run the compiled version, as Heroku does:
 
@@ -237,6 +275,8 @@ Heroku:
 - uses `engines.node` in `package.json` to choose the Node.js version
 - sets the `PORT` environment variable automatically
 - sets `DATABASE_URL` to the app's Heroku Postgres database
+
+`API_TOKENS` must be set under **Settings > Config Vars** before a release that needs it is deployed. See [Tokens](#tokens).
 
 The compiled `dist/` folder is not committed to the repository.
 

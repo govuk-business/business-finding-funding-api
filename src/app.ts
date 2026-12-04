@@ -3,9 +3,11 @@ import type { Config } from './config'
 import { TYPES, type FundingType } from './schemes'
 import type { SchemeStore } from './store'
 import { openApi } from './openapi'
+import { checkTokenSettings, tokenCheck } from './token'
 
 // The funding data API: a read-only JSON API over the funding schemes, with
-// its OpenAPI specification and documentation.
+// its OpenAPI specification and documentation. Reading the schemes needs a
+// token (see src/token.ts).
 
 // Swagger UI is loaded from a CDN, pinned to one version and checked against
 // these hashes, rather than installed from npm, because the npm package runs
@@ -55,8 +57,12 @@ const DOCS_POLICY = [
   "frame-ancestors 'none'"
 ].join('; ')
 
-// Responses can be cached by browsers, Find funding and any CDN in front.
-const CACHE_CONTROL = 'public, max-age=300'
+// The specification is public, so anything can cache it.
+const SPEC_CACHE_CONTROL = 'public, max-age=300'
+
+// The schemes need a token, so only the client that asked can keep them. A
+// shared cache, such as a CDN, must not give them to another caller.
+const SCHEMES_CACHE_CONTROL = 'private, max-age=300'
 
 const FILTERS = ['type', 'sector', 'purpose']
 
@@ -71,6 +77,8 @@ function values (value: unknown): string[] {
 }
 
 export function createApiApp (config: Config, store: SchemeStore): Express {
+  checkTokenSettings(config)
+
   const app = express()
 
   app.disable('x-powered-by')
@@ -80,9 +88,7 @@ export function createApiApp (config: Config, store: SchemeStore): Express {
     res.set({
       'X-Robots-Tag': 'noindex, nofollow',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': JSON_POLICY,
-      // The data is public, so any website can read it.
-      'Access-Control-Allow-Origin': '*'
+      'Content-Security-Policy': JSON_POLICY
     })
     next()
   })
@@ -117,7 +123,7 @@ export function createApiApp (config: Config, store: SchemeStore): Express {
   })
 
   app.get('/openapi.json', (req, res) => {
-    res.set('Cache-Control', CACHE_CONTROL).json(openApi)
+    res.set('Cache-Control', SPEC_CACHE_CONTROL).json(openApi)
   })
 
   app.get('/docs', (req, res) => {
@@ -127,6 +133,26 @@ export function createApiApp (config: Config, store: SchemeStore): Express {
   app.get('/docs/start.js', (req, res) => {
     res.type('js').send(DOCS_SCRIPT)
   })
+
+  // Everything under /v1 needs a token when any are set. The paths above
+  // stay open: the health check, the specification and its documentation.
+  if (config.apiTokens.length) {
+    const check = tokenCheck(config.apiTokens)
+
+    app.use('/v1', (req, res, next) => {
+      const result = check(req.get('authorization'))
+      if (result === 'valid') return next()
+
+      res.set({
+        'WWW-Authenticate': result === 'missing' ? 'Bearer' : 'Bearer error="invalid_token"',
+        'Cache-Control': 'no-store'
+      })
+      if (result === 'missing') {
+        return problem(res, 401, 'Token required', 'Send your token in the Authorization header, as the word Bearer followed by the token')
+      }
+      problem(res, 401, 'Token not recognised')
+    })
+  }
 
   app.get('/v1/schemes', async (req, res) => {
     const unknown = Object.keys(req.query).filter((name) => !FILTERS.includes(name))
@@ -146,13 +172,13 @@ export function createApiApp (config: Config, store: SchemeStore): Express {
       purposes: values(req.query.purpose)
     })
 
-    res.set('Cache-Control', CACHE_CONTROL).json({ example, count: schemes.length, schemes })
+    res.set('Cache-Control', SCHEMES_CACHE_CONTROL).json({ example, count: schemes.length, schemes })
   })
 
   app.get('/v1/schemes/:id', async (req, res) => {
     const scheme = await store.get(String(req.params.id))
     if (!scheme) return problem(res, 404, 'Scheme not found', `There is no scheme with the identifier ${String(req.params.id)}`)
-    res.set('Cache-Control', CACHE_CONTROL).json(scheme)
+    res.set('Cache-Control', SCHEMES_CACHE_CONTROL).json(scheme)
   })
 
   app.use((req, res) => {
