@@ -7,7 +7,7 @@ let server: TestServer
 
 before(async () => {
   db = await testDatabase()
-  server = await startApi(db.pool, { production: true })
+  server = await startApi(db.pool, { production: true, apiTokens: ['a-made-up-token-for-the-production-tests'] })
 })
 
 after(async () => {

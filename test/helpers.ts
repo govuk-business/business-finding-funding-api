@@ -73,7 +73,7 @@ export async function testDatabase ({ load = true } = {}): Promise<TestDatabase>
 // Starts the API on a free port.
 export async function startApi (store: SchemeStore | pg.Pool, config: Partial<Config> = {}): Promise<TestServer> {
   const schemes = store instanceof pg.Pool ? postgresStore(store) : store
-  const server = createApiApp({ port: 0, production: false, ...config }, schemes).listen(0)
+  const server = createApiApp({ port: 0, production: false, apiTokens: [], ...config }, schemes).listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   const { port } = server.address() as AddressInfo
 

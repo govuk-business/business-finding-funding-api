@@ -14,6 +14,11 @@ const problem = (description: string): object => ({
   content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } }
 })
 
+// Reading the schemes needs a token.
+const TOKEN = [{ token: [] }]
+
+const NO_TOKEN = problem('The token is missing or not recognised.')
+
 export const openApi = {
   openapi: '3.1.0',
   info: {
@@ -23,7 +28,7 @@ export const openApi = {
     description: [
       'A proof of concept for GOV.UK Business. It holds pilot data from the One Platform schema workbook, which is still being checked, so check the details with the provider before relying on them.',
       '',
-      'The data is public, so you do not need to sign in or use an API key. You can only read data. Responses can be cached for 5 minutes.',
+      'You need a token to read the schemes. Send it in the `Authorization` header, as the word `Bearer` followed by the token. For now, tokens are only given to GOV.UK Business services. You can only read data. The client that asked for a response can cache it for 5 minutes.',
       '',
       'New optional fields may be added to version 1 without notice, so ignore any field you do not recognise. Changes that would break existing clients will be made in a new version.'
     ].join('\n')
@@ -35,6 +40,7 @@ export const openApi = {
         tags: ['Schemes'],
         operationId: 'listSchemes',
         summary: 'List funding schemes',
+        security: TOKEN,
         description: 'Returns every scheme, or only those matching the filters. Repeat a filter to match any of its values, for example `?type=loan&type=grant`.',
         parameters: [
           {
@@ -69,7 +75,8 @@ export const openApi = {
             description: 'The schemes.',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/SchemeList' } } }
           },
-          400: problem('A filter is not recognised or has a value that is not allowed.')
+          400: problem('A filter is not recognised or has a value that is not allowed.'),
+          401: NO_TOKEN
         }
       }
     },
@@ -78,6 +85,7 @@ export const openApi = {
         tags: ['Schemes'],
         operationId: 'getScheme',
         summary: 'Get one funding scheme',
+        security: TOKEN,
         parameters: [
           {
             name: 'id',
@@ -93,12 +101,20 @@ export const openApi = {
             description: 'The scheme.',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Scheme' } } }
           },
+          401: NO_TOKEN,
           404: problem('There is no scheme with this identifier.')
         }
       }
     }
   },
   components: {
+    securitySchemes: {
+      token: {
+        type: 'http',
+        scheme: 'bearer',
+        description: 'A token given to your service by the GOV.UK Business team.'
+      }
+    },
     schemas: {
       FundingType: { type: 'string', enum: ['loan', 'grant', 'equity'] },
       Status: {

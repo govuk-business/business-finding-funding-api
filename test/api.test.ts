@@ -40,12 +40,13 @@ test('the example data file matches the published schema, with the status the da
   assertMatches('SchemeList', { example, count: schemes.length, schemes: schemes.map((scheme) => ({ ...scheme, status: 'open' })) })
 })
 
-test('every scheme is listed, in the published format, and can be cached and read by any website', async () => {
+test('every scheme is listed, in the published format, and can be cached only by the client that asked', async () => {
   const { res, body } = await getJson('/v1/schemes')
 
   assert.equal(res.status, 200)
-  assert.equal(res.headers.get('access-control-allow-origin'), '*')
-  assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
+  // Websites cannot read the API from a browser.
+  assert.equal(res.headers.get('access-control-allow-origin'), null)
+  assert.equal(res.headers.get('cache-control'), 'private, max-age=300')
   assertMatches('SchemeList', body)
   assert.equal(body.example, true)
   assert.equal(body.count, loadFunding().schemes.length)
@@ -85,6 +86,7 @@ test('one scheme can be read by its identifier', async () => {
   const { res, body } = await getJson('/v1/schemes/example-growth-loan')
 
   assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'private, max-age=300')
   assertMatches('Scheme', body)
   assert.equal(body.name, 'Example Growth Loan')
 
@@ -96,6 +98,7 @@ test('one scheme can be read by its identifier', async () => {
 test('the specification and documentation are published', async () => {
   const { res, body } = await getJson('/openapi.json')
   assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
   assert.equal(body.openapi, '3.1.0')
   assert.deepEqual(Object.keys(body.paths), ['/v1/schemes', '/v1/schemes/{id}'])
 
