@@ -9,8 +9,6 @@ import type { Config } from './config'
 // A token shorter than this is too easy to guess.
 const MIN_TOKEN_LENGTH = 32
 
-const digest = (value: string): Buffer => crypto.createHash('sha256').update(value).digest()
-
 export type TokenCheck = (authorization: string | undefined) => 'valid' | 'missing' | 'invalid'
 
 // Stops the API starting in production with no token, or a weak one, so it
@@ -27,10 +25,10 @@ export function checkTokenSettings (config: Config): void {
 }
 
 // Returns a function that checks an Authorization header against the valid
-// tokens. The tokens' hashes are compared, in constant time, so the time
-// taken does not show how much of a token was right.
+// tokens. They are compared in constant time, so the time taken does not
+// show how much of a token was right.
 export function tokenCheck (tokens: string[]): TokenCheck {
-  const valid = tokens.map(digest)
+  const valid = tokens.map((token) => Buffer.from(token))
 
   return (authorization) => {
     if (!authorization) return 'missing'
@@ -38,10 +36,12 @@ export function tokenCheck (tokens: string[]): TokenCheck {
     const given = /^Bearer (\S+)$/i.exec(authorization)?.[1]
     if (!given) return 'invalid'
 
-    const hash = digest(given)
+    // timingSafeEqual needs two values of the same length. How long a
+    // token is, is not a secret.
+    const sent = Buffer.from(given)
     let found = false
     for (const token of valid) {
-      if (crypto.timingSafeEqual(token, hash)) found = true
+      if (token.length === sent.length && crypto.timingSafeEqual(token, sent)) found = true
     }
     return found ? 'valid' : 'invalid'
   }
