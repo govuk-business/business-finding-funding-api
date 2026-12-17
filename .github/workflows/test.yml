@@ -1,4 +1,4 @@
-name: Test and deploy
+name: Test
 
 on:
   pull_request:
@@ -9,9 +9,9 @@ on:
 permissions:
   contents: read
 
-# All jobs use Ubuntu 26.04, the same version as Heroku's heroku-26 stack,
-# rather than ubuntu-latest, so the version only changes when we change it.
-# Change it here when the Heroku stack changes.
+# All jobs use Ubuntu 26.04 rather than ubuntu-latest, so the version only
+# changes when we change it. It was chosen to match Heroku's heroku-26 stack,
+# where this ran until December 2026.
 
 jobs:
   test:
@@ -69,24 +69,3 @@ jobs:
       - name: Stop it
         if: always()
         run: docker compose --profile app down --volumes
-
-  # Deploys main to Heroku once the tests pass. Run the workflow by hand
-  # on main to redeploy without a code change.
-  deploy:
-    needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    environment:
-      name: heroku
-      url: https://govuk-business-funding-api-701ff32e2a83.herokuapp.com/docs
-    concurrency:
-      group: deploy-heroku
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - run: scripts/deploy-heroku.sh
-        env:
-          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
-          HEROKU_APP_NAME: govuk-business-funding-api
