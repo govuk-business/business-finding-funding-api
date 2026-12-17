@@ -4,7 +4,9 @@ A read-only JSON API over the funding schemes that UK businesses can apply for: 
 
 It is a proof of concept. The aim is for [Find funding for your business](https://github.com/govuk-business/business-finding-funding), other GOV.UK Business services and AI assistants to read one source of funding data, rather than each keeping their own copy. See Jira [FF-89](https://gov-uk.atlassian.net/browse/FF-89).
 
-It is written in [TypeScript](https://www.typescriptlang.org/) and built with [Express](https://expressjs.com/). It reads the schemes from a [Postgres](https://www.postgresql.org/) database, and runs on Heroku.
+It is written in [TypeScript](https://www.typescriptlang.org/) and built with [Express](https://expressjs.com/). It reads the schemes from a [Postgres](https://www.postgresql.org/) database.
+
+**It is no longer deployed.** The [funding data API](https://github.com/govuk-business/bus-finding-funding-api) replaces it. See [Deployment](#deployment).
 
 It publishes the schemes from TPX's One Platform schema workbook, which is pilot data still being checked. See [Funding data](#funding-data).
 
@@ -42,7 +44,7 @@ It publishes the schemes from TPX's One Platform schema workbook, which is pilot
 | `src/migrate.ts` | Brings the database up to date by running the files in `migrations/` |
 | `src/load.ts` | Loads the example data file into the database |
 | `src/records.ts` | Saves schemes to the database, with every field the tables hold |
-| `src/tpx/` | Imports the One Platform schema workbook. See [Importing the One Platform workbook](#importing-the-one-platform-workbook) |
+| `src/tpx/` | Imports the One Platform schema workbook. See [Importing the One Platform workbook](#how-the-schemes-are-imported) |
 | `migrations/` | The SQL that creates the database tables and fills the fixed lists |
 | `data/one-platform-schemes.json` | The extract of the One Platform schema workbook that each deploy imports |
 | `data/example-schemes.json` | Made-up schemes, for the tests and for running locally |
@@ -90,7 +92,7 @@ When TPX send a new version of the workbook:
    npm run tpx:extract -- "path/to/One platform schema v1.3.xlsx"
    ```
 
-3. Open a pull request. Its changes to `data/one-platform-schemes.json` show exactly what has changed in the workbook. Merging it deploys the new schemes.
+3. Open a pull request. Its changes to `data/one-platform-schemes.json` show exactly what has changed in the workbook. Merging it used to deploy the new schemes. The API is no longer deployed: see [Deployment](#deployment).
 
 Do not edit `data/one-platform-schemes.json` by hand. Changes to the data are made in the workbook, so there is only one master copy.
 
@@ -140,7 +142,7 @@ Reading the schemes needs a token: a long random value that the API and each cli
 A client sends its token in the `Authorization` header:
 
 ```sh
-curl -H "Authorization: Bearer $FUNDING_API_TOKEN" https://govuk-business-funding-api-701ff32e2a83.herokuapp.com/v1/schemes
+curl -H "Authorization: Bearer $FUNDING_API_TOKEN" http://localhost:3001/v1/schemes
 ```
 
 Without a valid token the API answers with status 401, in the problem format. To try the API from the documentation page, select **Authorize** and enter a token.
@@ -259,51 +261,13 @@ GitHub Actions runs all three, with its own database, on every pull request and 
 
 ## Logs
 
-The API writes to standard output: a line when it starts, and the details of any unexpected error. Heroku also logs every request, with its path, status and response time. To see the logs:
+The API writes to standard output: a line when it starts, and the details of any unexpected error.
 
-```sh
-heroku logs --tail -a govuk-business-funding-api
-```
+## Deployment
 
-## Deploy to Heroku
+The API is no longer deployed. It ran on the Heroku app `govuk-business-funding-api` until 17 December 2026, when the app and its database were deleted. A final copy of the database was kept first. The [funding data API](https://github.com/govuk-business/bus-finding-funding-api) replaces it. See Jira [FF-247](https://gov-uk.atlassian.net/browse/FF-247).
 
-Heroku:
-
-- installs all dependencies, runs `npm run build` to compile the TypeScript, then removes the development-only packages
-- runs the release phase in `Procfile` before the new release goes live: `npm run release` runs any new migrations, then imports `data/one-platform-schemes.json` into the database. If it fails, the live release is not changed
-- uses `Procfile` to start the web process (`npm start`, which runs `node dist/server.js`)
-- uses `engines.node` in `package.json` to choose the Node.js version
-- sets the `PORT` environment variable automatically
-- sets `DATABASE_URL` to the app's Heroku Postgres database
-
-`API_TOKENS` must be set under **Settings > Config Vars** before a release that needs it is deployed. See [Tokens](#tokens).
-
-The compiled `dist/` folder is not committed to the repository.
-
-The API is deployed to the `govuk-business-funding-api` app in the `government-digital-service` team, at https://govuk-business-funding-api-701ff32e2a83.herokuapp.com/docs. Its database is a Heroku Postgres Essential 0 database (Postgres 18, up to 1 GB). The Essential plans only have one database user, so the API reads the data with the same user that the release phase uses to change it. A Standard plan would let the API use a user that can only read.
-
-### How deployment works
-
-Every change merged to `main` is deployed automatically by the `deploy` job in `.github/workflows/test.yml`, once the `test` job has passed. The job runs `scripts/deploy-heroku.sh`, which:
-
-1. packages the commit and uploads it to Heroku
-2. builds it, showing Heroku's build log in the GitHub Actions log
-3. waits for the release phase to update the database, showing its log
-4. waits for the new release to start, then checks it is still running after Heroku's 60 second start-up limit
-5. requests `/health`, which also checks the database, and checks it returns `{"status":"ok"}`
-
-If the build or the release phase fails, the job fails and the previous release keeps running. If the new release does not start, crashes, or does not answer `/health`, the job rolls the app back to the release that was live before, then fails. If the rollback itself fails, the job log says so and shows the command to run by hand: `heroku rollback -a govuk-business-funding-api`.
-
-To redeploy without a code change, run the **Test and deploy** workflow by hand on `main` from the Actions tab.
-
-### Setting up deployment
-
-This only needs doing once, by someone with access to the Heroku app:
-
-1. Create a Heroku API key for this repository only. In Heroku, go to **Account settings > Applications > Authorizations > Create authorization** and give it a description such as "govuk-business/business-finding-funding-api deploys". Do not use your personal API key.
-2. In this repository, go to **Settings > Environments > heroku** and add an environment secret called `HEROKU_API_KEY` containing the key from step 1. The `heroku` environment only allows deployments from `main`.
-
-To revoke deploy access, delete the authorisation in Heroku. To rotate the key, create a new authorisation, update the secret, then delete the old authorisation.
+The `Procfile` and the Heroku settings described above are kept as a record of how it ran. It still runs locally and in Docker.
 
 ## Repository settings
 
